@@ -117,7 +117,7 @@ export const InfrastructureView: React.FC<InfrastructureViewProps> = ({
       {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white tracking-tight">Infrastructure Inventory</h2>
+          <h2 className="text-xl font-bold text-white tracking-tight">Connections</h2>
           <p className="text-xs text-slate-400">
             Registered hypervisors, server nodes, edge gateways, and container daemons
           </p>

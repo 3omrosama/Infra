@@ -55,9 +55,9 @@ export const CommandMenu: React.FC<CommandMenuProps> = ({
   const quickActions: { label: string; tab: NavItemKey; category: string; icon: any }[] = [
     { label: 'View Main Operations Dashboard', tab: 'dashboard', category: 'Navigation', icon: Layers },
     { label: 'Inspect All Infrastructure Nodes & Inventory', tab: 'infrastructure', category: 'Navigation', icon: Server },
-    { label: 'Manage VMware ESXi Hypervisors', tab: 'esxi', category: 'Compute', icon: Server },
+    { label: 'Manage VMware ESXi Hypervisors', tab: 'esxi', category: 'Infrastructure', icon: Server },
     { label: 'Virtual Machines Fleet & Power States', tab: 'vms', category: 'Compute', icon: Cpu },
-    { label: 'CasaOS Edge & Homelab Applications', tab: 'casaos', category: 'Edge', icon: Boxes },
+    { label: 'CasaOS / ZimaOS Applications', tab: 'casaos', category: 'Infrastructure', icon: Boxes },
     { label: 'Docker Containers, Volumes & Images', tab: 'docker', category: 'Containers', icon: Boxes },
     { label: 'Storage Pools & Datastores', tab: 'storage', category: 'Storage', icon: HardDrive },
     { label: 'Live Telemetry & Metrics Charts', tab: 'monitoring', category: 'Observability', icon: Server },

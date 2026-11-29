@@ -6,6 +6,9 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    env_file:
+      - path: ./.scan-runtime.env
+        required: false
     ports:
       - "3000:3000"
     environment:

@@ -11,25 +11,46 @@ import {
   ShieldCheck, 
   Clock, 
   CheckCircle2, 
-  AlertCircle 
+  AlertCircle,
+  Radar,
+  Lock
 } from 'lucide-react';
 import { ESXiHost } from '../types/index';
 import { formatBytes, formatUptime } from '../lib/utils';
+import { api } from '../lib/api';
+import { useNotifications } from '../context/NotificationContext';
 
 interface ESXiViewProps {
   hosts: ESXiHost[];
   onRefresh: () => void;
   onNavigateToVMs: () => void;
+  canManage: boolean;
 }
 
 export const ESXiView: React.FC<ESXiViewProps> = ({
   hosts = [],
   onRefresh,
-  onNavigateToVMs
+  onNavigateToVMs,
+  canManage
 }) => {
+  const { showToast } = useNotifications();
   const safeHosts = hosts || [];
   const [selectedHostId, setSelectedHostId] = useState<string | null>(safeHosts[0]?.id || null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanPanelOpen, setScanPanelOpen] = useState(false);
+  const [discoveredHosts, setDiscoveredHosts] = useState<{
+    ipAddress: string;
+    product: string;
+    alreadyRegistered: boolean;
+    connectionName?: string;
+  }[]>([]);
+  const [scannedNetworks, setScannedNetworks] = useState<string[]>([]);
+  const [scannedHostsCount, setScannedHostsCount] = useState(0);
+  const [selectedDiscoveredHosts, setSelectedDiscoveredHosts] = useState<string[]>([]);
+  const [scanUsername, setScanUsername] = useState('root');
+  const [scanPassword, setScanPassword] = useState('');
+  const [isConnectingDiscovered, setIsConnectingDiscovered] = useState(false);
 
   const selectedHost = safeHosts.find(h => h.id === selectedHostId) || safeHosts[0];
 
@@ -42,6 +63,72 @@ export const ESXiView: React.FC<ESXiViewProps> = ({
       setTimeout(() => {
         setIsRefreshing(false);
       }, 500);
+    }
+  };
+
+  const handleScanNetwork = async () => {
+    setIsScanning(true);
+    setScanPanelOpen(true);
+    setDiscoveredHosts([]);
+    setSelectedDiscoveredHosts([]);
+    try {
+      const result = await api.discoverESXiNetwork();
+      setDiscoveredHosts(result.hosts);
+      setScannedNetworks(result.scannedNetworks);
+      setScannedHostsCount(result.scannedHosts);
+      setSelectedDiscoveredHosts(result.hosts.filter(host => !host.alreadyRegistered).map(host => host.ipAddress));
+      showToast('Network Scan Complete', `Found ${result.hosts.length} ESXi host(s) on ${result.scannedNetworks.join(', ')}`, 'INFO');
+    } catch (error: any) {
+      showToast('Network Scan Failed', error?.message || 'Could not scan the local network for ESXi hosts.', 'CRITICAL');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleConnectDiscovered = async () => {
+    const hostsToAdd = discoveredHosts.filter(host => selectedDiscoveredHosts.includes(host.ipAddress) && !host.alreadyRegistered);
+    if (!hostsToAdd.length || !scanUsername.trim() || !scanPassword) return;
+
+    setIsConnectingDiscovered(true);
+    let added = 0;
+    const failures: string[] = [];
+    try {
+      for (const host of hostsToAdd) {
+        const config = {
+          name: `ESXi ${host.ipAddress}`,
+          type: 'ESXI' as const,
+          host: host.ipAddress,
+          port: 443,
+          useHttps: true,
+          skipSslVerify: true,
+          username: scanUsername.trim(),
+          password: scanPassword,
+          pollIntervalSec: 30
+        };
+        try {
+          const test = await api.testConnectionConfig(config);
+          if (!test.success) {
+            failures.push(`${host.ipAddress}: ${test.message}`);
+            continue;
+          }
+          await api.createConnection(config);
+          added++;
+        } catch (error: any) {
+          failures.push(`${host.ipAddress}: ${error?.message || 'Connection failed'}`);
+        }
+      }
+
+      if (added > 0) {
+        showToast('ESXi Hosts Added', `Connected ${added} discovered host(s). Credentials are encrypted when saved.`, 'INFO');
+        setScanPassword('');
+        setScanPanelOpen(false);
+        await onRefresh();
+      }
+      if (failures.length) {
+        showToast('Some Hosts Need Attention', failures.slice(0, 3).join(' • '), 'WARNING');
+      }
+    } finally {
+      setIsConnectingDiscovered(false);
     }
   };
 
@@ -72,6 +159,20 @@ export const ESXiView: React.FC<ESXiViewProps> = ({
             <span>{isRefreshing ? 'Refreshing...' : 'Refresh'}</span>
           </button>
 
+          {canManage && (
+            <button
+              id="btn-scan-esxi-network"
+              type="button"
+              disabled={isScanning || isConnectingDiscovered}
+              onClick={handleScanNetwork}
+              className="flex items-center gap-1.5 px-3 py-2 bg-cyan-600/15 border border-cyan-500/30 text-cyan-200 hover:bg-cyan-600/25 rounded-xl text-xs font-semibold transition-all disabled:opacity-60"
+              title="Scan the local private network for VMware ESXi hosts"
+            >
+              <Radar className={`w-3.5 h-3.5 ${isScanning ? 'animate-pulse' : ''}`} />
+              <span>{isScanning ? 'Scanning LAN...' : 'Scan Network'}</span>
+            </button>
+          )}
+
           <button
             id="btn-esxi-jump-vms"
             onClick={onNavigateToVMs}
@@ -82,6 +183,88 @@ export const ESXiView: React.FC<ESXiViewProps> = ({
           </button>
         </div>
       </div>
+
+      {scanPanelOpen && (
+        <section className="rounded-2xl border border-cyan-500/25 bg-slate-900/70 p-5 space-y-4" aria-label="ESXi network scan results">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-bold text-white">Discovered ESXi Hosts</h3>
+              <p className="mt-1 text-xs text-slate-400">
+                {isScanning
+                  ? 'Checking the active private LAN for VMware management endpoints. Larger ranges such as /16 can take a minute...'
+                  : scannedNetworks.length
+                    ? `Scanned ${scannedHostsCount} addresses on ${scannedNetworks.join(', ')}.`
+                    : 'Scan your active LAN to find VMware ESXi hosts.'}
+              </p>
+            </div>
+            <button type="button" onClick={() => setScanPanelOpen(false)} className="text-xs text-slate-400 hover:text-white">Close</button>
+          </div>
+
+          {isScanning ? (
+            <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm text-slate-300">
+              <Radar className="h-4 w-4 animate-pulse text-cyan-400" /> Checking TCP 443 across the detected LAN, then validating VMware SOAP endpoints...
+            </div>
+          ) : discoveredHosts.length === 0 ? (
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm text-slate-400">
+              No ESXi hosts responded on the detected LAN. Check that management access on port 443 is reachable.
+            </div>
+          ) : (
+            <>
+              <div className="space-y-2">
+                {discoveredHosts.map(host => {
+                  const isSelected = selectedDiscoveredHosts.includes(host.ipAddress);
+                  return (
+                    <label key={host.ipAddress} className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={host.alreadyRegistered || isConnectingDiscovered}
+                        onChange={event => setSelectedDiscoveredHosts(current => event.target.checked
+                          ? [...current, host.ipAddress]
+                          : current.filter(ip => ip !== host.ipAddress))}
+                        className="h-4 w-4 rounded border-slate-700 bg-slate-900 text-cyan-500"
+                      />
+                      <Server className="h-4 w-4 shrink-0 text-cyan-300" />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-semibold text-white">{host.product}</span>
+                        <span className="font-mono text-xs text-slate-400">{host.ipAddress}:443</span>
+                      </span>
+                      {host.alreadyRegistered ? (
+                        <span className="text-[11px] text-emerald-300">Already added{host.connectionName ? ` · ${host.connectionName}` : ''}</span>
+                      ) : (
+                        <span className="text-[11px] text-cyan-300">Found</span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+
+              {discoveredHosts.some(host => !host.alreadyRegistered) && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
+                  <label className="block">
+                    <span className="mb-1 block text-xs text-slate-400">ESXi username</span>
+                    <input value={scanUsername} onChange={event => setScanUsername(event.target.value)} autoComplete="username" className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-cyan-500" />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs text-slate-400">ESXi password</span>
+                    <input type="password" value={scanPassword} onChange={event => setScanPassword(event.target.value)} autoComplete="current-password" className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-cyan-500" />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={isConnectingDiscovered || !scanUsername.trim() || !scanPassword || selectedDiscoveredHosts.length === 0}
+                    onClick={handleConnectDiscovered}
+                    className="flex items-center justify-center gap-2 rounded-lg bg-cyan-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isConnectingDiscovered ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+                    {isConnectingDiscovered ? 'Connecting...' : `Add ${selectedDiscoveredHosts.length} Selected`}
+                  </button>
+                </div>
+              )}
+              <p className="text-[11px] text-slate-500">Credentials are sent only to test and register selected ESXi hosts, then stored encrypted. Self-signed ESXi certificates are accepted.</p>
+            </>
+          )}
+        </section>
+      )}
 
       {hosts.length === 0 ? (
         <div className="p-12 text-center bg-slate-900/60 border border-slate-800 rounded-2xl">

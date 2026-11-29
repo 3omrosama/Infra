@@ -7,6 +7,7 @@ import { logAuditAction } from '../monitoring/audit.js';
 import { monitoringPoller } from '../monitoring/poller.js';
 import { ProviderConnectionConfig } from '../../src/types/index.js';
 import { normalizeEndpoint } from '../utils/endpoint.js';
+import { discoverESXiHosts } from '../services/esxiNetworkDiscovery.js';
 
 const router = Router();
 
@@ -23,6 +24,14 @@ const listConnections = (req: AuthenticatedRequest, res: Response) => {
 };
 router.get('/', authenticateToken, listConnections);
 router.get('/connections', authenticateToken, listConnections);
+
+router.post('/discover/esxi', authenticateToken, requireRole('ADMIN', 'OPERATOR'), async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    res.json(await discoverESXiHosts());
+  } catch (error: any) {
+    res.status(503).json({ error: error?.message || 'Failed to scan the local network for ESXi hosts.' });
+  }
+});
 
 // Create new infrastructure connection (Admin/Operator) - Strictly Idempotent
 const createConnectionHandler = async (req: AuthenticatedRequest, res: Response) => {

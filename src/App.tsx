@@ -4,10 +4,8 @@ import { SocketProvider, useSocket } from './context/SocketContext';
 import { NotificationProvider, useNotifications } from './context/NotificationContext';
 import { LoginView } from './views/LoginView';
 import { DashboardView } from './views/DashboardView';
-import { InfrastructureView } from './views/InfrastructureView';
-import { ESXiView } from './views/ESXiView';
+import { InfrastructureWorkspace, InfrastructureSection } from './views/InfrastructureWorkspace';
 import { VirtualMachinesView } from './views/VirtualMachinesView';
-import { CasaOSView } from './views/CasaOSView';
 import { DockerView } from './views/DockerView';
 import { ServersView } from './views/ServersView';
 import { StorageView } from './views/StorageView';
@@ -59,7 +57,15 @@ const VALID_TABS: NavTab[] = [
 const pathToTab = (pathname: string): NavTab => {
   const clean = pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
   if (!clean || clean === 'dashboard') return 'dashboard';
+  if (clean === 'esxi' || clean === 'casaos') return 'infrastructure';
   return VALID_TABS.includes(clean as NavTab) ? (clean as NavTab) : 'dashboard';
+};
+
+const pathToInfrastructureSection = (pathname: string): InfrastructureSection => {
+  const clean = pathname.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (clean === 'esxi') return 'esxi';
+  if (clean === 'casaos') return 'casaos';
+  return 'connections';
 };
 
 const tabToPath = (tab: NavTab): string => {
@@ -73,13 +79,26 @@ const AppContent: React.FC = () => {
 
   // Navigation State with URL Persistence & PopState Support
   const [activeTab, setActiveTabState] = useState<NavTab>(() => pathToTab(window.location.pathname));
+  const [infrastructureSection, setInfrastructureSectionState] = useState<InfrastructureSection>(() => pathToInfrastructureSection(window.location.pathname));
 
   const setActiveTab = useCallback((tab: NavTab) => {
-    setActiveTabState(tab);
-    const targetPath = tabToPath(tab);
+    const targetPath = tab === 'esxi' || tab === 'casaos' ? `/${tab}` : tabToPath(tab);
+    if (tab === 'esxi' || tab === 'casaos') {
+      setInfrastructureSectionState(tab);
+      setActiveTabState('infrastructure');
+    } else {
+      setActiveTabState(tab);
+      if (tab === 'infrastructure') setInfrastructureSectionState('connections');
+    }
     if (window.location.pathname !== targetPath) {
       window.history.pushState(null, '', targetPath);
     }
+  }, []);
+
+  const setInfrastructureSection = useCallback((section: InfrastructureSection) => {
+    setInfrastructureSectionState(section);
+    const targetPath = section === 'connections' ? '/infrastructure' : `/${section}`;
+    if (window.location.pathname !== targetPath) window.history.pushState(null, '', targetPath);
   }, []);
 
   useEffect(() => {
@@ -91,6 +110,7 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     const handlePopState = () => {
       setActiveTabState(pathToTab(window.location.pathname));
+      setInfrastructureSectionState(pathToInfrastructureSection(window.location.pathname));
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
@@ -238,7 +258,7 @@ const AppContent: React.FC = () => {
     return <LoginView />;
   }
 
-  const canManage = user.role === 'ADMIN' || user.role === 'OPERATOR';
+  const canManage = hasPermission('infrastructure.manage');
 
   const unreadAlertsCount = alerts.filter(a => a.status === 'ACTIVE').length;
 
@@ -281,19 +301,17 @@ const AppContent: React.FC = () => {
             )}
 
             {activeTab === 'infrastructure' && (
-              <InfrastructureView
+              <InfrastructureWorkspace
                 connections={connections}
+                hosts={esxiHosts}
+                casaosServers={casaosServers}
+                casaosApps={casaosApps}
+                section={infrastructureSection}
+                onSectionChange={setInfrastructureSection}
                 onRefresh={loadAllData}
                 onOpenAddModal={() => setIsAddConnectionOpen(true)}
-                canManage={canManage}
-              />
-            )}
-
-            {activeTab === 'esxi' && (
-              <ESXiView
-                hosts={esxiHosts}
-                onRefresh={loadAllData}
                 onNavigateToVMs={() => setActiveTab('vms')}
+                canManage={canManage}
               />
             )}
 
@@ -304,16 +322,6 @@ const AppContent: React.FC = () => {
                 connections={connections}
                 onRefresh={loadAllData}
                 canManage={canManage}
-              />
-            )}
-
-            {activeTab === 'casaos' && (
-              <CasaOSView
-                servers={casaosServers}
-                connections={connections}
-                apps={casaosApps}
-                onRefresh={loadAllData}
-                canManage={hasPermission('casaos.manage')}
               />
             )}
 

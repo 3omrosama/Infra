@@ -79,6 +79,11 @@ class ApiClient {
     return this.handleResponse(res);
   }
 
+  async discoverESXiNetwork(): Promise<{ hosts: { ipAddress: string; product: string; alreadyRegistered: boolean; connectionName?: string }[]; scannedNetworks: string[]; scannedHosts: number }> {
+    const res = await fetch('/api/infrastructure/discover/esxi', { method: 'POST', headers: this.getHeaders() });
+    return this.handleResponse(res);
+  }
+
   async createConnection(data: ProviderConnectionConfig): Promise<InfrastructureConnection> {
     const res = await fetch('/api/infrastructure', {
       method: 'POST',

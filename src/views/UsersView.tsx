@@ -1,22 +1,28 @@
 import React, { useState, useEffect } from 'react';
-import { Users, UserPlus, Shield, Check, X, RefreshCw, Key } from 'lucide-react';
+import { Users, UserPlus, Shield, Check, X, RefreshCw, Key, Eye, EyeOff } from 'lucide-react';
 import { User, UserRole } from '../types/index';
 import { api } from '../lib/api';
 import { useNotifications } from '../context/NotificationContext';
 import { formatRelativeTime } from '../lib/utils';
 import { Modal } from '../components/layout/Modal';
+import { permissionGroups, defaultPermissionsByRole } from '../constants/permissions';
+import { useAuth } from '../context/AuthContext';
 
 export const UsersView: React.FC = () => {
   const { showToast } = useNotifications();
+  const { user: currentUser } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingUser, setEditingUser] = useState<User | null>(null);
 
   // New User Form State
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [role, setRole] = useState<UserRole>('OPERATOR');
+  const [permissions, setPermissions] = useState<string[]>(defaultPermissionsByRole.OPERATOR);
 
   const fetchUsers = async () => {
     setIsLoading(true);
@@ -37,17 +43,19 @@ export const UsersView: React.FC = () => {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await api.createUser({
-        username,
-        email,
-        password,
-        role
-      });
-      showToast('User Created', `User account for '${username}' has been provisioned`, 'INFO');
+      if (editingUser) {
+        await api.updateUser(editingUser.id, { email, password: password || undefined, role, permissions });
+        showToast('User Updated', `Access settings for '${username}' have been saved`, 'INFO');
+      } else {
+        await api.createUser({ username, email, password, role, permissions });
+        showToast('User Created', `User account for '${username}' has been provisioned`, 'INFO');
+      }
       setShowCreateModal(false);
+      setEditingUser(null);
       setUsername('');
       setEmail('');
       setPassword('');
+      setPermissions(defaultPermissionsByRole.OPERATOR);
       fetchUsers();
     } catch (err: any) {
       showToast('Creation Failed', err.message, 'CRITICAL');
@@ -145,14 +153,10 @@ export const UsersView: React.FC = () => {
                   </td>
 
                   <td className="py-4 px-4 text-right">
-                    {user.username !== 'admin' && (
-                      <button
-                        onClick={() => handleToggleStatus(user)}
-                        className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold"
-                      >
-                        {user.isActive ? 'Deactivate' : 'Activate'}
-                      </button>
-                    )}
+                    {user.username !== 'admin' && <div className="flex justify-end gap-2">
+                      <button onClick={() => { setEditingUser(user); setUsername(user.username); setEmail(user.email); setPassword(''); setRole(user.role); setPermissions(user.permissions || []); setShowCreateModal(true); }} className="px-2.5 py-1 bg-cyan-950 hover:bg-cyan-900 text-cyan-300 rounded-lg text-xs font-semibold">Permissions</button>
+                      <button onClick={() => handleToggleStatus(user)} className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-semibold">{user.isActive ? 'Deactivate' : 'Activate'}</button>
+                    </div>}
                   </td>
                 </tr>
               ))}
@@ -169,21 +173,23 @@ export const UsersView: React.FC = () => {
       >
         <div 
           id="create-user-modal"
-          className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl p-6 shadow-2xl space-y-4"
+          className="w-[96vw] md:w-[min(72vw,1050px)] max-w-none h-[86vh] md:h-[70vh] min-h-[540px] max-h-[800px] bg-slate-900 border border-slate-700 rounded-2xl p-5 md:p-7 shadow-2xl space-y-4 flex flex-col"
         >
           <div className="flex items-center justify-between">
-            <h3 id="create-user-modal-title" className="text-base font-bold text-white">Add Infrastructure Operator</h3>
+            <h3 id="create-user-modal-title" className="text-base font-bold text-white">{editingUser ? `Permissions: ${editingUser.username}` : 'Add Infrastructure Operator'}</h3>
             <button onClick={() => setShowCreateModal(false)} className="text-slate-400 hover:text-white">
               <X className="w-5 h-5" />
             </button>
           </div>
 
-          <form onSubmit={handleCreateUser} className="space-y-4 text-xs">
+          <form onSubmit={handleCreateUser} className="grid grid-cols-1 lg:grid-cols-[0.85fr_1.15fr] gap-6 text-sm overflow-y-auto pr-2 flex-1 min-h-0">
+            <div className="space-y-5">
             <div>
               <label className="block text-slate-300 font-semibold mb-1">Username</label>
               <input
                 type="text"
                 required
+                readOnly={Boolean(editingUser)}
                 placeholder="e.g. jdoe"
                 value={username}
                 onChange={e => setUsername(e.target.value)}
@@ -205,42 +211,70 @@ export const UsersView: React.FC = () => {
 
             <div>
               <label className="block text-slate-300 font-semibold mb-1">Initial Password</label>
+              <div className="relative">
               <input
-                type="password"
-                required
+                type={showPassword ? 'text' : 'password'}
+                required={!editingUser}
                 placeholder="••••••••••••"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
-                className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white focus:border-cyan-500"
+                className="w-full px-3 py-2 pr-11 bg-slate-950 border border-slate-700 rounded-xl text-white focus:border-cyan-500"
               />
+              <button type="button" onClick={() => setShowPassword(value => !value)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+              </div>
             </div>
 
             <div>
               <label className="block text-slate-300 font-semibold mb-1">Assigned Role</label>
               <select
                 value={role}
-                onChange={e => setRole(e.target.value as UserRole)}
+                onChange={e => { const nextRole = e.target.value as UserRole; setRole(nextRole); setPermissions(defaultPermissionsByRole[nextRole] || []); }}
                 className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white focus:border-cyan-500"
               >
-                <option value="ADMIN">ADMIN (Full management & user control)</option>
+                {currentUser?.role === 'SUPERADMIN' && <option value="SUPERADMIN">SUPERADMIN (Unrestricted access)</option>}
+                <option value="ADMIN">ADMIN (Configured admin access)</option>
+                <option value="EDITOR">EDITOR (Choose access below)</option>
                 <option value="OPERATOR">OPERATOR (Power control & app management)</option>
-                <option value="READONLY">READONLY (Monitoring & telemetry view)</option>
+                <option value="VIEWER">VIEWER (Read only)</option>
               </select>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2">
+            </div>
+
+            <div className="rounded-xl border border-slate-800 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <p className="font-bold text-white">Permissions</p>
+                {role !== 'SUPERADMIN' && <button type="button" onClick={() => setPermissions(defaultPermissionsByRole[role] || [])} className="text-cyan-400 hover:text-cyan-300">Use {role} defaults</button>}
+              </div>
+              {role === 'SUPERADMIN' ? <p className="text-amber-300">Superadmin always has full access. Permissions cannot be restricted.</p> : permissionGroups.map(group => (
+                <fieldset key={group.label} className="space-y-1.5">
+                  <legend className="text-slate-400 font-semibold">{group.label}</legend>
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-x-5">{group.items.map(([key, label]) => (
+                    <label key={key} className="flex items-center gap-2 py-1 text-slate-300">
+                      <input type="checkbox" checked={permissions.includes(key)} onChange={e => setPermissions(current => e.target.checked ? [...current, key] : current.filter(item => item !== key))} className="accent-cyan-500" />
+                      {label}
+                    </label>
+                  ))}</div>
+                </fieldset>
+              ))}
+            </div>
+
+            <div className="sticky bottom-0 col-span-full flex flex-wrap justify-end items-center gap-3 pt-4 pb-1 bg-slate-900 border-t border-slate-800">
               <button
                 type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl"
+                onClick={() => { setShowCreateModal(false); setEditingUser(null); }}
+                className="min-w-28 px-5 py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-xl font-semibold transition-colors"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-semibold rounded-xl"
+                className="min-w-36 inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-cyan-600 hover:bg-cyan-500 text-white font-semibold rounded-xl shadow-lg shadow-cyan-950/40 transition-colors"
               >
-                Create User
+                <Check className="w-4 h-4" />
+                {editingUser ? 'Save Access' : 'Create User'}
               </button>
             </div>
           </form>

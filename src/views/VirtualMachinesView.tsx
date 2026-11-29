@@ -64,13 +64,13 @@ export const VirtualMachinesView: React.FC<VirtualMachinesViewProps> = ({
   const [selectedVmForDetail, setSelectedVmForDetail] = useState<VirtualMachine | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Independent collapsed state per host/connection ID (default all expanded: false)
+  // Each host starts collapsed; newly discovered hosts also default to collapsed.
   const [collapsedHostIds, setCollapsedHostIds] = useState<Record<string, boolean>>({});
 
   const toggleHostCollapse = (groupId: string) => {
     setCollapsedHostIds(prev => ({
       ...prev,
-      [groupId]: !prev[groupId]
+      [groupId]: prev[groupId] === undefined ? false : !prev[groupId]
     }));
   };
   
@@ -389,7 +389,7 @@ export const VirtualMachinesView: React.FC<VirtualMachinesViewProps> = ({
         <div className="space-y-6">
           {visibleGroups.map(group => {
             // While searching, automatically expand groups with matching VMs; otherwise respect user's independent collapse state
-            const isCollapsed = isSearchActive ? false : Boolean(collapsedHostIds[group.id]);
+            const isCollapsed = isSearchActive ? false : (collapsedHostIds[group.id] ?? true);
             const displayVms = isSearchActive || isFilterActive ? group.matchingVms : group.allVms;
 
             return (

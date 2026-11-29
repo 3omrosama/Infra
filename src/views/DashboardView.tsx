@@ -69,6 +69,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     rx: Math.round((m.networkRxKbps || 0) / 1000), // Mbps
     tx: Math.round((m.networkTxKbps || 0) / 1000)  // Mbps
   }));
+  const hasTimeline = chartData.length > 1;
+  const timelineHint = chartData.length === 1
+    ? 'One sample received. A trend will appear after the next telemetry poll.'
+    : 'Waiting for telemetry samples to build a trend.';
 
   const hasHealth = summary.healthScore !== null && summary.healthScore !== undefined;
   const healthScore = summary.healthScore ?? 0;
@@ -332,11 +336,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          {chartData.length === 0 ? (
+          {!hasTimeline ? (
             <div className="h-64 w-full flex flex-col items-center justify-center border border-dashed border-slate-800 rounded-xl bg-slate-950/40">
-              <Radio className="w-8 h-8 text-slate-600 mb-2" />
-              <p className="text-xs text-slate-400 font-mono">No telemetry recorded</p>
-              <p className="text-[11px] text-slate-500 mt-1">Connect an infrastructure provider to stream workload history</p>
+              <Activity className="w-8 h-8 text-cyan-500/70 mb-2" />
+              <p className="text-xs text-slate-300 font-semibold">{chartData.length === 1 ? `CPU ${chartData[0].cpu}% · RAM ${chartData[0].memory}%` : 'No telemetry recorded'}</p>
+              <p className="text-[11px] text-slate-500 mt-1 text-center">{chartData.length === 0 ? 'Connect an infrastructure provider to stream workload history' : timelineHint}</p>
             </div>
           ) : (
             <div className="h-64 w-full">
@@ -373,11 +377,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
 
-          {chartData.length === 0 ? (
+          {!hasTimeline ? (
             <div className="h-64 w-full flex flex-col items-center justify-center border border-dashed border-slate-800 rounded-xl bg-slate-950/40">
-              <Radio className="w-8 h-8 text-slate-600 mb-2" />
-              <p className="text-xs text-slate-400 font-mono">No network telemetry recorded</p>
-              <p className="text-[11px] text-slate-500 mt-1">Connect an infrastructure provider to stream throughput</p>
+              <Activity className="w-8 h-8 text-blue-400/70 mb-2" />
+              <p className="text-xs text-slate-300 font-semibold">{chartData.length === 1 ? `Rx ${chartData[0].rx} Mbps · Tx ${chartData[0].tx} Mbps` : 'No network telemetry recorded'}</p>
+              <p className="text-[11px] text-slate-500 mt-1 text-center">{chartData.length === 0 ? 'Connect an infrastructure provider to stream throughput' : timelineHint}</p>
             </div>
           ) : (
             <div className="h-64 w-full">
@@ -395,7 +399,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
                   <XAxis dataKey="time" stroke="#64748b" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#64748b" fontSize={11} unit="M" tickLine={false} />
+                  <YAxis stroke="#64748b" fontSize={11} tickLine={false} tickFormatter={(value: number) => `${value} Mbps`} />
                   <Tooltip 
                     contentStyle={{ backgroundColor: '#090d16', borderColor: '#334155', borderRadius: '12px', fontSize: '11px' }}
                   />

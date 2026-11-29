@@ -1,12 +1,13 @@
 // Core Domain Types & Provider Interface Definitions for NOC Infrastructure Manager
 
-export type UserRole = 'ADMIN' | 'OPERATOR' | 'VIEWER';
+export type UserRole = 'SUPERADMIN' | 'ADMIN' | 'EDITOR' | 'OPERATOR' | 'VIEWER';
 
 export interface User {
   id: string;
   username: string;
   email: string;
   role: UserRole;
+  permissions: string[];
   isActive: boolean;
   lastLoginAt?: string | null;
   createdAt: string;
@@ -463,5 +464,10 @@ export interface SystemSettings {
   smtpPort?: number;
   smtpUser?: string;
   smtpFrom?: string;
+  smtpTo?: string;
+  smtpSecure?: boolean;
+  smtpPasswordEncrypted?: string;
+  smtpPasswordIv?: string;
+  smtpPasswordTag?: string;
   autoResolveMinutes?: number;
 }

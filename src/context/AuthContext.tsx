@@ -9,6 +9,7 @@ interface AuthContextType {
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   hasRole: (...roles: UserRole[]) => boolean;
+  hasPermission: (permission: string) => boolean;
   canManage: boolean;
 }
 
@@ -78,11 +79,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return roles.includes(user.role);
   };
 
-  const canManage = user?.role === 'ADMIN' || user?.role === 'OPERATOR';
+  const hasPermission = (permission: string): boolean => Boolean(user && (
+    user.role === 'SUPERADMIN' || user.role === 'ADMIN' || user.permissions?.includes('*') || user.permissions?.includes(permission)
+  ));
+
+  const canManage = Boolean(user && (
+    user.role === 'SUPERADMIN' || user.role === 'ADMIN' || user.permissions?.includes('*') || user.permissions?.some(permission => permission.endsWith('.manage'))
+  ));
   const isAuthenticated = !!user;
 
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated, isLoading, login, logout, hasRole, canManage }}>
+    <AuthContext.Provider value={{ user, isAuthenticated, isLoading, login, logout, hasRole, hasPermission, canManage }}>
       {children}
     </AuthContext.Provider>
   );

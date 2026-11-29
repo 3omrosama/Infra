@@ -1,0 +1,6 @@
+ALTER TABLE "SystemSetting"
+  ADD COLUMN "smtpTo" TEXT NOT NULL DEFAULT '',
+  ADD COLUMN "smtpSecure" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "smtpPasswordEncrypted" TEXT NOT NULL DEFAULT '',
+  ADD COLUMN "smtpPasswordIv" TEXT NOT NULL DEFAULT '',
+  ADD COLUMN "smtpPasswordTag" TEXT NOT NULL DEFAULT '';

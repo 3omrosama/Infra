@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Sliders, Bell, Sparkles, Shield, Save, RefreshCw, Key, Check } from 'lucide-react';
+import { Sliders, Bell, Sparkles, Shield, Save, RefreshCw, Key, Check, Mail } from 'lucide-react';
 import { api } from '../lib/api';
 import { useNotifications } from '../context/NotificationContext';
 
@@ -15,6 +15,9 @@ export const SettingsView: React.FC = () => {
   });
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [smtpPassword, setSmtpPassword] = useState('');
+  const [smtpTestRecipient, setSmtpTestRecipient] = useState('');
+  const [isTestingSmtp, setIsTestingSmtp] = useState(false);
 
   const fetchSettings = async () => {
     setIsLoading(true);
@@ -36,7 +39,9 @@ export const SettingsView: React.FC = () => {
     e.preventDefault();
     setIsSaving(true);
     try {
-      await api.updateSettings(settings);
+      await api.updateSettings({ ...settings, smtpPassword });
+      setSettings((current: any) => ({ ...current, smtpPasswordConfigured: smtpPassword ? true : current.smtpPasswordConfigured }));
+      setSmtpPassword('');
       showToast('Settings Saved', 'Platform configuration successfully updated', 'INFO');
     } catch (err: any) {
       showToast('Save Failed', err.message, 'CRITICAL');
@@ -114,6 +119,34 @@ export const SettingsView: React.FC = () => {
             >
               {settings.demoMode ? 'DEMO MODE: ACTIVE' : 'DEMO MODE: DISABLED'}
             </button>
+          </div>
+        </div>
+
+        {/* SMTP Email Alerts */}
+        <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800/80 space-y-4">
+          <div className="flex items-center gap-2">
+            <Mail className="w-4 h-4 text-cyan-400" />
+            <div>
+              <h3 className="text-sm font-bold text-white tracking-tight">SMTP Email Alerts</h3>
+              <p className="text-xs text-slate-400 mt-0.5">Send alert emails through your SMTP provider. The password is encrypted before storage.</p>
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-slate-300">
+            <input type="checkbox" checked={Boolean(settings.emailAlertsEnabled)} onChange={e => setSettings({ ...settings, emailAlertsEnabled: e.target.checked })} className="accent-cyan-500" />
+            Enable email delivery for alerts
+          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div><label className="block text-slate-300 font-semibold mb-1">SMTP Host</label><input value={settings.smtpHost || ''} onChange={e => setSettings({ ...settings, smtpHost: e.target.value })} placeholder="smtp.example.com" className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono" /></div>
+            <div><label className="block text-slate-300 font-semibold mb-1">SMTP Port</label><input type="number" min="1" max="65535" value={settings.smtpPort || 587} onChange={e => setSettings({ ...settings, smtpPort: Number(e.target.value) })} className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white font-mono" /></div>
+            <div><label className="block text-slate-300 font-semibold mb-1">Username (optional)</label><input value={settings.smtpUser || ''} onChange={e => setSettings({ ...settings, smtpUser: e.target.value })} className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white" /></div>
+            <div><label className="block text-slate-300 font-semibold mb-1">Password {settings.smtpPasswordConfigured && <span className="text-emerald-400">(saved; blank keeps it)</span>}</label><input type="password" autoComplete="new-password" value={smtpPassword} onChange={e => setSmtpPassword(e.target.value)} placeholder={settings.smtpPasswordConfigured ? '•••••••• (saved)' : 'SMTP password or app password'} className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white" /></div>
+            <div><label className="block text-slate-300 font-semibold mb-1">From Address</label><input type="email" value={settings.smtpFrom || ''} onChange={e => setSettings({ ...settings, smtpFrom: e.target.value })} placeholder="alerts@example.com" className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white" /></div>
+            <div><label className="block text-slate-300 font-semibold mb-1">Alert Recipient</label><input type="email" value={settings.smtpTo || ''} onChange={e => setSettings({ ...settings, smtpTo: e.target.value })} placeholder="oncall@example.com" className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white" /></div>
+          </div>
+          <label className="flex items-center gap-2 text-slate-300"><input type="checkbox" checked={Boolean(settings.smtpSecure)} onChange={e => setSettings({ ...settings, smtpSecure: e.target.checked })} className="accent-cyan-500" />Use implicit TLS (usually port 465; leave off for STARTTLS on 587)</label>
+          <div className="flex flex-wrap gap-3 items-end">
+            <div className="flex-1 min-w-56"><label className="block text-slate-300 font-semibold mb-1">Send test email to</label><input type="email" value={smtpTestRecipient} onChange={e => setSmtpTestRecipient(e.target.value)} placeholder={settings.smtpTo || 'you@example.com'} className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white" /></div>
+            <button type="button" disabled={isTestingSmtp || isSaving} onClick={async () => { setIsTestingSmtp(true); try { const result = await api.testSmtp({ ...settings, recipient: smtpTestRecipient || settings.smtpTo || '', smtpPassword: smtpPassword || undefined }); showToast('SMTP Test Sent', result.message, 'INFO'); } catch (err: any) { showToast('SMTP Test Failed', err.message, 'CRITICAL'); } finally { setIsTestingSmtp(false); } }} className="px-4 py-2 rounded-xl border border-cyan-800 text-cyan-300 hover:bg-cyan-950 disabled:opacity-50">{isTestingSmtp ? 'Sending...' : 'Send Test Email'}</button>
           </div>
         </div>
 

@@ -1,5 +1,23 @@
 import { store } from '../db/store.js';
 import { Alert, NotificationItem, AlertSeverity } from '../../src/types/index.js';
+import nodemailer from 'nodemailer';
+import { decryptSecret } from '../crypto.js';
+
+export async function sendSmtpMessage(message: { to: string; subject: string; text: string }, passwordOverride?: string, overrides: Partial<typeof store.settings> = {}) {
+  const { smtpHost, smtpPort, smtpSecure, smtpUser, smtpFrom, smtpPasswordEncrypted, smtpPasswordIv, smtpPasswordTag } = { ...store.settings, ...overrides };
+  if (!smtpHost || !smtpPort || !smtpFrom) throw new Error('Configure the SMTP host, port, and sender first.');
+  const password = passwordOverride || decryptSecret(smtpPasswordEncrypted || '', smtpPasswordIv || '', smtpPasswordTag || '');
+  const transporter = nodemailer.createTransport({
+    host: smtpHost,
+    port: smtpPort,
+    secure: Boolean(smtpSecure),
+    auth: smtpUser ? { user: smtpUser, pass: password } : undefined,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000
+  });
+  await transporter.sendMail({ from: smtpFrom, to: message.to, subject: message.subject, text: message.text });
+}
 
 export async function dispatchNotification(alert: Alert) {
   // 1. In-App Notification
@@ -48,7 +66,11 @@ export async function dispatchNotification(alert: Alert) {
   }
 
   // 3. Email Notification (if configured)
-  if (store.settings.emailAlertsEnabled && store.settings.smtpHost) {
-    console.log(`[Notifier] Dispatched email alert: "${alert.title}" to ${store.settings.smtpFrom}`);
+  if (store.settings.emailAlertsEnabled && store.settings.smtpHost && store.settings.smtpTo) {
+    sendSmtpMessage({
+      to: store.settings.smtpTo,
+      subject: `[${alert.severity}] ${alert.title}`,
+      text: `${alert.message}\n\nSource: ${alert.source}\nAlert ID: ${alert.id}`
+    }).catch(err => console.error(`[Notifier] SMTP dispatch failed: ${err.message}`));
   }
 }

@@ -12,8 +12,8 @@ export const NetworkView: React.FC<NetworkViewProps> = ({
   hosts = [],
   onRefresh
 }) => {
-  const safeHosts = hosts || [];
-  const allNetworks = safeHosts.flatMap(h => (h.networks || []).map(n => ({ ...n, hostName: h.name })) || []);
+  const safeHosts = Array.isArray(hosts) ? hosts : [];
+  const allNetworks = safeHosts.flatMap(h => (Array.isArray(h.networks) ? h.networks : []).map(n => ({ ...n, hostName: h.hostname || h.name || h.ipAddress })));
 
   const mockNetFlow = [
     { time: '12:00', ingress: 24.5, egress: 18.2 },
@@ -45,7 +45,7 @@ export const NetworkView: React.FC<NetworkViewProps> = ({
 
       {/* Network Traffic Visualizer */}
       <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800/80 space-y-4">
-        <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between">
           <div>
             <h3 className="text-sm font-bold text-white tracking-tight">Aggregated Uplink Throughput</h3>
             <p className="text-xs text-slate-400">Real-time Gbps throughput across all physical NIC interfaces</p>
@@ -97,10 +97,10 @@ export const NetworkView: React.FC<NetworkViewProps> = ({
               <div className="flex items-start justify-between">
                 <div>
                   <h4 className="font-bold text-white text-sm">{net.name}</h4>
-                  <p className="text-xs text-slate-400 font-mono mt-0.5">Switch: {net.vswitch}</p>
+                  <p className="text-xs text-slate-400 font-mono mt-0.5">Type: {net.type || 'Network'}</p>
                 </div>
                 <span className="px-2 py-0.5 text-[10px] font-bold font-mono rounded bg-cyan-500/20 text-cyan-400 border border-cyan-500/30">
-                  VLAN {net.vlanId}
+                  {net.vlanId !== undefined && net.vlanId !== null ? `VLAN ${net.vlanId}` : 'VLAN unreported'}
                 </span>
               </div>
 
@@ -111,15 +111,22 @@ export const NetworkView: React.FC<NetworkViewProps> = ({
                 </div>
                 <div className="flex justify-between text-slate-400">
                   <span>Physical Uplinks:</span>
-                  <span className="text-cyan-400 font-mono">{net.uplinks.join(', ')}</span>
+                  <span className="text-cyan-400 font-mono">{net.macAddress || 'Not reported'}</span>
                 </div>
                 <div className="flex justify-between text-slate-400">
-                  <span>Security Policy:</span>
-                  <span className="text-emerald-400">Promiscuous: Reject</span>
+                  <span>Link Status:</span>
+                  <span className={net.status === 'ACTIVE' ? 'text-emerald-400' : 'text-amber-400'}>{net.status || 'Unknown'}</span>
                 </div>
               </div>
             </div>
           ))}
+          {allNetworks.length === 0 && (
+            <div className="col-span-full rounded-2xl border border-slate-800 bg-slate-900/50 p-8 text-center">
+              <Network className="mx-auto mb-3 h-8 w-8 text-slate-500" />
+              <p className="text-sm font-semibold text-slate-200">No networks discovered</p>
+              <p className="mt-1 text-xs text-slate-400">Add or refresh an ESXi connection to discover its port groups and networks.</p>
+            </div>
+          )}
         </div>
       </div>
     </div>

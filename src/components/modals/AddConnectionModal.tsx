@@ -52,10 +52,13 @@ export const AddConnectionModal: React.FC<AddConnectionModalProps> = ({
   
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string; latency?: number; latencyMs?: number; version?: string } | null>(null);
+  const [testedConfigKey, setTestedConfigKey] = useState<string | null>(null);
   const [isTesting, setIsTesting] = useState(false);
   const [duplicateError, setDuplicateError] = useState<{ message: string; existingName?: string } | null>(null);
 
   const isEditMode = Boolean(connectionToEdit);
+  const currentConfigKey = JSON.stringify({ type, host: host.trim(), port, useHttps, verifyTls, username: username.trim(), password, token });
+  const testIsCurrent = testedConfigKey === currentConfigKey;
 
   const {
     isMounted,
@@ -93,6 +96,7 @@ export const AddConnectionModal: React.FC<AddConnectionModalProps> = ({
       setPollIntervalSec('30');
     }
     setTestResult(null);
+    setTestedConfigKey(null);
     setDuplicateError(null);
     setShowPassword(false);
   }, [connectionToEdit, isOpen]);
@@ -107,6 +111,7 @@ export const AddConnectionModal: React.FC<AddConnectionModalProps> = ({
   const handleTypeChange = (selected: InfrastructureType) => {
     setType(selected);
     setTestResult(null);
+    setTestedConfigKey(null);
     setDuplicateError(null);
     if (selected === 'ESXI') {
       setPort(useHttps ? '443' : '80');
@@ -160,6 +165,7 @@ export const AddConnectionModal: React.FC<AddConnectionModalProps> = ({
         token: token || undefined
       });
       setTestResult(result);
+      setTestedConfigKey(currentConfigKey);
       if (result.success) {
         showToast('Connection Test Succeeded', result.message, 'INFO');
       } else {
@@ -170,6 +176,7 @@ export const AddConnectionModal: React.FC<AddConnectionModalProps> = ({
         success: false,
         message: err.message || 'Connection test failed'
       });
+      setTestedConfigKey(currentConfigKey);
       showToast('Connection Test Failed', err.message || 'Connection test failed', 'CRITICAL');
     } finally {
       setIsTesting(false);
@@ -203,8 +210,13 @@ export const AddConnectionModal: React.FC<AddConnectionModalProps> = ({
         await api.updateConnection(connectionToEdit.id, config);
         showToast('Connection Updated', `Updated node '${name}'`, 'INFO');
       } else {
-        await api.createConnection(config);
-        showToast('Connection Added', `Successfully added and verified node '${name}'`, 'INFO');
+        const connection = await api.createConnection(config);
+        const isOnline = connection.status === 'ONLINE';
+        showToast(
+          isOnline ? 'Connection Added' : 'Connection Added — Needs Attention',
+          isOnline ? `'${name}' is online and responding.` : `'${name}' was saved, but is ${connection.status.toLowerCase()}. ${connection.errorDetails || 'Check the endpoint and credentials.'}`,
+          isOnline ? 'INFO' : 'WARNING'
+        );
       }
 
       notifySuccess();
@@ -532,26 +544,27 @@ export const AddConnectionModal: React.FC<AddConnectionModalProps> = ({
             <div 
               id="test-connection-result-banner"
               className={`p-3.5 rounded-xl border flex items-start gap-2.5 text-xs ${
-                testResult.success 
+                testResult.success && testIsCurrent
                   ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300' 
                   : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
               }`}
             >
-              {testResult.success ? (
+              {testResult.success && testIsCurrent ? (
                 <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               ) : (
                 <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
               )}
               <div className="flex-1">
                 <span className="font-semibold block mb-0.5">
-                  {testResult.success ? 'Connectivity Verified' : 'Connection Failed'}
+                  {testResult.success && testIsCurrent ? 'Connectivity Verified' : testIsCurrent ? 'Connection Failed' : 'Test Out of Date'}
                 </span>
-                <span className="text-slate-300 leading-relaxed">{testResult.message}</span>
-                {testResult.latencyMs !== undefined && (
+                <span className="text-slate-300 leading-relaxed">{testIsCurrent ? testResult.message : 'Settings changed after this test. Run it again to verify the current endpoint and credentials.'}</span>
+                {testIsCurrent && testResult.latencyMs !== undefined && (
                   <span className="text-[11px] text-cyan-400 block mt-1 font-mono">
                     Round-trip Latency: {testResult.latencyMs}ms
                   </span>
                 )}
+                {testIsCurrent && testResult.version && <span className="text-[11px] text-slate-400 block mt-1">Detected version: {testResult.version}</span>}
               </div>
             </div>
           )}

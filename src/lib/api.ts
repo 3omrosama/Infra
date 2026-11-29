@@ -170,7 +170,7 @@ class ApiClient {
   }
 
   async executeAppAction(connectionId: string, appId: string, action: 'start' | 'stop' | 'restart', reason?: string): Promise<{ success: boolean; message: string; app: CasaOSApp }> {
-    const res = await fetch(`/api/casaos/${connectionId}/apps/${appId}/action`, {
+      const res = await fetch(`/api/casaos/${connectionId}/apps/${encodeURIComponent(appId)}/action`, {
       method: 'POST',
       headers: this.getHeaders(),
       body: JSON.stringify({ action, reason })
@@ -196,6 +196,12 @@ class ApiClient {
   // Monitoring
   async getMetrics(range = '24h'): Promise<{ range: string; data: MetricDataPoint[]; pollIntervalSec: number }> {
     const res = await fetch(`/api/monitoring/metrics?range=${range}`, { headers: this.getHeaders() });
+    return this.handleResponse(res);
+  }
+
+  async getConnectionMetrics(connectionId: string, range = '24h'): Promise<{ connectionId: string; range: string; data: MetricDataPoint[]; totalPoints: number; pollIntervalSec: number }> {
+    const query = new URLSearchParams({ connectionId, range });
+    const res = await fetch(`/api/monitoring/telemetry?${query.toString()}`, { headers: this.getHeaders() });
     return this.handleResponse(res);
   }
 
@@ -293,7 +299,7 @@ class ApiClient {
     return this.handleResponse(res);
   }
 
-  async createUser(data: { username: string; email: string; password: string; role: string }): Promise<User> {
+  async createUser(data: { username: string; email: string; password: string; role: string; permissions: string[] }): Promise<User> {
     const res = await fetch('/api/users', {
       method: 'POST',
       headers: this.getHeaders(),
@@ -330,6 +336,15 @@ class ApiClient {
       method: 'PUT',
       headers: this.getHeaders(),
       body: JSON.stringify(data)
+    });
+    return this.handleResponse(res);
+  }
+
+  async testSmtp(settings: Record<string, unknown>): Promise<{ success: boolean; message: string }> {
+    const res = await fetch('/api/settings/test-smtp', {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(settings)
     });
     return this.handleResponse(res);
   }

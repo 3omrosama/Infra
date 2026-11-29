@@ -27,6 +27,7 @@ export interface StoredUser {
   email: string;
   passwordHash: string;
   role: UserRole;
+  permissions: string[];
   isActive: boolean;
   lastLoginAt?: string;
   createdAt: string;
@@ -65,6 +66,11 @@ export class DataStore {
     smtpPort: 587,
     smtpUser: '',
     smtpFrom: 'alerts@noc-manager.local',
+    smtpTo: '',
+    smtpSecure: false,
+    smtpPasswordEncrypted: '',
+    smtpPasswordIv: '',
+    smtpPasswordTag: '',
     autoResolveMinutes: 120
   };
 
@@ -106,19 +112,25 @@ export class DataStore {
     // 5. Load all state from PostgreSQL into memory
     await this.loadAllFromDatabase();
 
-    // 6. If database is completely empty of connections, seed default initial infrastructure topology
-    if (this.connections.size === 0) {
-      console.log('[DataStore] No existing connections found. Seeding initial infrastructure topology...');
-      await this.seedDemoData();
-    }
+    // Infrastructure is added by the user. Demo topology is seeded only on explicit demo reset.
   }
 
   private async ensureRoles() {
     const roles: Array<{ name: UserRole; description: string; permissions: string[] }> = [
       {
+        name: 'SUPERADMIN',
+        description: 'Unrestricted system access',
+        permissions: ['*']
+      },
+      {
         name: 'ADMIN',
         description: 'Full administrative access across all infrastructure, credentials, and settings',
         permissions: ['*']
+      },
+      {
+        name: 'EDITOR',
+        description: 'Configurable operational access',
+        permissions: ['view:*']
       },
       {
         name: 'OPERATOR',
@@ -161,6 +173,11 @@ export class DataStore {
         smtpPort: dbSetting.smtpPort,
         smtpUser: dbSetting.smtpUser,
         smtpFrom: dbSetting.smtpFrom,
+        smtpTo: dbSetting.smtpTo,
+        smtpSecure: dbSetting.smtpSecure,
+        smtpPasswordEncrypted: dbSetting.smtpPasswordEncrypted,
+        smtpPasswordIv: dbSetting.smtpPasswordIv,
+        smtpPasswordTag: dbSetting.smtpPasswordTag,
         autoResolveMinutes: dbSetting.autoResolveMinutes
       };
     } else {
@@ -176,6 +193,11 @@ export class DataStore {
           smtpPort: this.settings.smtpPort,
           smtpUser: this.settings.smtpUser,
           smtpFrom: this.settings.smtpFrom,
+          smtpTo: this.settings.smtpTo,
+          smtpSecure: this.settings.smtpSecure,
+          smtpPasswordEncrypted: this.settings.smtpPasswordEncrypted,
+          smtpPasswordIv: this.settings.smtpPasswordIv,
+          smtpPasswordTag: this.settings.smtpPasswordTag,
           autoResolveMinutes: this.settings.autoResolveMinutes
         }
       });
@@ -184,7 +206,7 @@ export class DataStore {
   }
 
   private async ensureDefaultUsers() {
-    const adminRole = await prisma.role.findUnique({ where: { name: 'ADMIN' } });
+    const adminRole = await prisma.role.findUnique({ where: { name: 'SUPERADMIN' } });
     const operatorRole = await prisma.role.findUnique({ where: { name: 'OPERATOR' } });
     const viewerRole = await prisma.role.findUnique({ where: { name: 'VIEWER' } });
 
@@ -194,7 +216,8 @@ export class DataStore {
         username: 'admin',
         email: 'admin@noc-infrastructure.local',
         password: 'AdminNocPass2026!',
-        role: 'ADMIN' as UserRole,
+        role: 'SUPERADMIN' as UserRole,
+        permissions: ['*'],
         roleId: adminRole?.id
       },
       {
@@ -203,6 +226,7 @@ export class DataStore {
         email: 'operator@noc-infrastructure.local',
         password: 'OperatorNocPass2026!',
         role: 'OPERATOR' as UserRole,
+        permissions: ['dashboard.view', 'monitoring.view', 'infrastructure.view', 'esxi.view', 'vms.view', 'vms.manage', 'casaos.view', 'casaos.manage', 'docker.view', 'docker.manage', 'alerts.view', 'alerts.manage'],
         roleId: operatorRole?.id
       },
       {
@@ -211,6 +235,7 @@ export class DataStore {
         email: 'viewer@noc-infrastructure.local',
         password: 'ViewerNocPass2026!',
         role: 'VIEWER' as UserRole,
+        permissions: ['dashboard.view', 'monitoring.view', 'infrastructure.view', 'esxi.view', 'vms.view', 'casaos.view', 'docker.view', 'servers.view', 'storage.view', 'network.view', 'alerts.view', 'logs.view'],
         roleId: viewerRole?.id
       }
     ];
@@ -230,6 +255,7 @@ export class DataStore {
             passwordHash,
             roleId: u.roleId,
             roleName: u.role,
+            permissions: u.permissions,
             isActive: true
           }
         });
@@ -326,13 +352,14 @@ export class DataStore {
     });
     this.users.clear();
     for (const u of dbUsers) {
-      const roleName: UserRole = (u.role?.name || u.roleName || 'VIEWER') as UserRole;
+      const roleName: UserRole = (u.roleName || u.role?.name || 'VIEWER') as UserRole;
       this.users.set(u.id, {
         id: u.id,
         username: u.username,
         email: u.email,
         passwordHash: u.passwordHash,
         role: roleName,
+        permissions: Array.isArray(u.permissions) ? u.permissions as string[] : [],
         isActive: u.isActive,
         lastLoginAt: u.lastLoginAt?.toISOString(),
         createdAt: u.createdAt.toISOString()
@@ -665,6 +692,7 @@ export class DataStore {
           passwordHash: user.passwordHash,
           roleId: role?.id,
           roleName: user.role,
+          permissions: user.permissions || [],
           isActive: user.isActive,
           lastLoginAt: user.lastLoginAt ? new Date(user.lastLoginAt) : null
         },
@@ -675,6 +703,7 @@ export class DataStore {
           passwordHash: user.passwordHash,
           roleId: role?.id,
           roleName: user.role,
+          permissions: user.permissions || [],
           isActive: user.isActive,
           lastLoginAt: user.lastLoginAt ? new Date(user.lastLoginAt) : null,
           createdAt: new Date(user.createdAt)
@@ -773,6 +802,9 @@ export class DataStore {
     Array.from(this.dockerContainers.values()).filter(c => c.connectionId === id).forEach(c => this.dockerContainers.delete(c.id));
     Array.from(this.dockerImages.values()).filter(img => img.id === id).forEach(img => this.dockerImages.delete(img.id));
     Array.from(this.alerts.values()).filter(alt => alt.connectionId === id).forEach(alt => this.alerts.delete(alt.id));
+    this.metrics = this.metrics.filter(metric => metric.connectionId !== id);
+    this.events = this.events.filter(event => event.connectionId !== id);
+    this.auditLogs = this.auditLogs.filter(log => log.connectionId !== id);
 
     if (!this.isDbConnected) return;
 
@@ -1619,6 +1651,11 @@ export class DataStore {
           smtpPort: settings.smtpPort,
           smtpUser: settings.smtpUser || '',
           smtpFrom: settings.smtpFrom,
+          smtpTo: settings.smtpTo || '',
+          smtpSecure: settings.smtpSecure || false,
+          smtpPasswordEncrypted: settings.smtpPasswordEncrypted || '',
+          smtpPasswordIv: settings.smtpPasswordIv || '',
+          smtpPasswordTag: settings.smtpPasswordTag || '',
           autoResolveMinutes: settings.autoResolveMinutes
         },
         create: {
@@ -1632,6 +1669,11 @@ export class DataStore {
           smtpPort: settings.smtpPort,
           smtpUser: settings.smtpUser || '',
           smtpFrom: settings.smtpFrom,
+          smtpTo: settings.smtpTo || '',
+          smtpSecure: settings.smtpSecure || false,
+          smtpPasswordEncrypted: settings.smtpPasswordEncrypted || '',
+          smtpPasswordIv: settings.smtpPasswordIv || '',
+          smtpPasswordTag: settings.smtpPasswordTag || '',
           autoResolveMinutes: settings.autoResolveMinutes
         }
       });
@@ -1708,21 +1750,24 @@ export class DataStore {
         username: 'admin',
         email: 'admin@noc-infrastructure.local',
         password: 'AdminNocPass2026!',
-        role: 'ADMIN' as UserRole
+        role: 'SUPERADMIN' as UserRole,
+        permissions: ['*']
       },
       {
         id: 'usr-operator-01',
         username: 'operator',
         email: 'operator@noc-infrastructure.local',
         password: 'OperatorNocPass2026!',
-        role: 'OPERATOR' as UserRole
+        role: 'OPERATOR' as UserRole,
+        permissions: ['dashboard.view', 'monitoring.view', 'infrastructure.view', 'vms.view', 'vms.manage', 'casaos.view', 'casaos.manage', 'docker.view', 'docker.manage', 'alerts.view', 'alerts.manage']
       },
       {
         id: 'usr-viewer-01',
         username: 'viewer',
         email: 'viewer@noc-infrastructure.local',
         password: 'ViewerNocPass2026!',
-        role: 'VIEWER' as UserRole
+        role: 'VIEWER' as UserRole,
+        permissions: ['dashboard.view', 'monitoring.view', 'infrastructure.view', 'esxi.view', 'vms.view', 'casaos.view', 'docker.view', 'servers.view', 'storage.view', 'network.view', 'alerts.view', 'logs.view']
       }
     ];
 
@@ -1734,12 +1779,13 @@ export class DataStore {
         email: u.email,
         passwordHash,
         role: u.role,
+        permissions: u.permissions,
         isActive: true,
         createdAt: new Date().toISOString()
       });
     }
 
-    await this.seedDemoData();
+    // Do not add sample infrastructure on startup. Keep the demo seed explicit via Settings.
   }
 
   public async seedDemoData() {
@@ -2434,6 +2480,10 @@ export class DataStore {
     for (const aud of initialAuditLogs) {
       await this.saveAuditLog(aud);
     }
+
+    // This built-in loopback ESXi sample is retired. Keep its seed cleanup so older
+    // installations that reset demo data do not retain the obsolete server.
+    await this.deleteConnection(esxiConn.id);
   }
 }
 

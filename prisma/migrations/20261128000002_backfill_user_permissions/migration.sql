@@ -1,0 +1,5 @@
+UPDATE "User" SET "roleName" = 'SUPERADMIN' WHERE lower("username") = 'admin';
+UPDATE "User" SET "roleId" = (SELECT "id" FROM "Role" WHERE "name" = 'SUPERADMIN') WHERE lower("username") = 'admin';
+UPDATE "User" SET "permissions" = '["dashboard.view","monitoring.view","infrastructure.view","infrastructure.manage","esxi.view","vms.view","vms.manage","casaos.view","casaos.manage","docker.view","docker.manage","servers.view","storage.view","network.view","alerts.view","alerts.manage","alerts.configure","logs.view","tasks.view","users.view","users.manage","settings.view","settings.manage"]'::jsonb WHERE "roleName" = 'ADMIN';
+UPDATE "User" SET "permissions" = '["dashboard.view","monitoring.view","infrastructure.view","esxi.view","vms.view","vms.manage","casaos.view","casaos.manage","docker.view","docker.manage","alerts.view","alerts.manage"]'::jsonb WHERE "roleName" = 'OPERATOR';
+UPDATE "User" SET "permissions" = '["dashboard.view","monitoring.view","infrastructure.view","esxi.view","vms.view","casaos.view","docker.view","servers.view","storage.view","network.view","alerts.view","logs.view"]'::jsonb WHERE "roleName" = 'VIEWER';

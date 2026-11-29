@@ -3,12 +3,15 @@ import { store } from '../db/store.js';
 import { authenticateToken, requireRole, AuthenticatedRequest } from '../auth.js';
 import { logAuditAction } from '../monitoring/audit.js';
 import { monitoringPoller } from '../monitoring/poller.js';
+import { encryptSecret } from '../crypto.js';
+import { sendSmtpMessage } from '../monitoring/notifier.js';
 
 const router = Router();
 
 // Get settings
 router.get('/', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
-  res.json(store.settings);
+  const { smtpPasswordEncrypted, smtpPasswordIv, smtpPasswordTag, ...safeSettings } = store.settings;
+  res.json({ ...safeSettings, smtpPasswordConfigured: Boolean(smtpPasswordEncrypted) });
 });
 
 // Update settings (Admin only)
@@ -23,6 +26,9 @@ router.put('/', authenticateToken, requireRole('ADMIN'), async (req: Authenticat
     smtpPort, 
     smtpUser, 
     smtpFrom, 
+    smtpTo,
+    smtpSecure,
+    smtpPassword,
     autoResolveMinutes 
   } = req.body;
 
@@ -35,6 +41,14 @@ router.put('/', authenticateToken, requireRole('ADMIN'), async (req: Authenticat
   if (smtpPort !== undefined) store.settings.smtpPort = parseInt(smtpPort, 10);
   if (smtpUser !== undefined) store.settings.smtpUser = smtpUser;
   if (smtpFrom !== undefined) store.settings.smtpFrom = smtpFrom;
+  if (smtpTo !== undefined) store.settings.smtpTo = smtpTo;
+  if (smtpSecure !== undefined) store.settings.smtpSecure = Boolean(smtpSecure);
+  if (smtpPassword) {
+    const encrypted = encryptSecret(smtpPassword);
+    store.settings.smtpPasswordEncrypted = encrypted.encrypted;
+    store.settings.smtpPasswordIv = encrypted.iv;
+    store.settings.smtpPasswordTag = encrypted.tag;
+  }
   if (autoResolveMinutes) store.settings.autoResolveMinutes = parseInt(autoResolveMinutes, 10);
 
   // Persist to PostgreSQL
@@ -53,7 +67,33 @@ router.put('/', authenticateToken, requireRole('ADMIN'), async (req: Authenticat
     status: 'SUCCESS'
   });
 
-  res.json(store.settings);
+  const { smtpPasswordEncrypted, smtpPasswordIv, smtpPasswordTag, ...safeSettings } = store.settings;
+  res.json({ ...safeSettings, smtpPasswordConfigured: Boolean(smtpPasswordEncrypted) });
+});
+
+router.post('/test-smtp', authenticateToken, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
+  const recipient = String(req.body?.recipient || store.settings.smtpTo || '').trim();
+  if (!recipient) {
+    res.status(400).json({ error: 'Enter a test recipient email address.' });
+    return;
+  }
+
+  try {
+    await sendSmtpMessage({
+      to: recipient,
+      subject: 'NOC Manager SMTP test',
+      text: 'SMTP is configured correctly. This is a test message from NOC Manager.'
+    }, req.body?.smtpPassword, {
+      smtpHost: req.body?.smtpHost || store.settings.smtpHost,
+      smtpPort: Number(req.body?.smtpPort) || store.settings.smtpPort,
+      smtpSecure: req.body?.smtpSecure ?? store.settings.smtpSecure,
+      smtpUser: req.body?.smtpUser ?? store.settings.smtpUser,
+      smtpFrom: req.body?.smtpFrom || store.settings.smtpFrom
+    });
+    res.json({ success: true, message: `Test email sent to ${recipient}.` });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message || 'SMTP test failed.' });
+  }
 });
 
 // Re-seed demo infrastructure

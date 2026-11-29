@@ -11,7 +11,9 @@ generator client {
 }
 
 enum UserRole {
+  SUPERADMIN
   ADMIN
+  EDITOR
   OPERATOR
   VIEWER
 }
@@ -81,6 +83,7 @@ model User {
   roleId       String?
   role         Role?      @relation(fields: [roleId], references: [id], onDelete: SetNull)
   roleName     UserRole   @default(VIEWER)
+  permissions  Json       @default("[]")
   isActive     Boolean    @default(true)
   lastLoginAt  DateTime?
   createdAt    DateTime   @default(now())
@@ -482,6 +485,11 @@ model SystemSetting {
   smtpPort            Int      @default(587)
   smtpUser            String   @default("")
   smtpFrom            String   @default("alerts@noc-manager.local")
+  smtpTo              String   @default("")
+  smtpSecure          Boolean  @default(false)
+  smtpPasswordEncrypted String  @default("")
+  smtpPasswordIv      String   @default("")
+  smtpPasswordTag     String   @default("")
   autoResolveMinutes  Int      @default(120)
   updatedAt           DateTime @updatedAt
 }

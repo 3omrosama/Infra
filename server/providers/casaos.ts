@@ -179,7 +179,9 @@ export class CasaOSProvider extends BaseInfrastructureProvider {
   }
 
   /**
-   * Basic reachability check via GET /ping
+   * Check reachability. CasaOS exposes /ping, while some compatible systems
+   * (including ZimaOS builds) omit it; in that case verify the authenticated
+   * system utilization endpoint instead.
    */
   public async ping(): Promise<{ ok: boolean; latencyMs: number }> {
     const startTime = Date.now();
@@ -188,6 +190,13 @@ export class CasaOSProvider extends BaseInfrastructureProvider {
 
     const res = await this.fetchWithTimeout(url, { method: 'GET' }, 5000);
     const latencyMs = Date.now() - startTime;
+
+    if (res.status === 404) {
+      // A missing optional ping route does not mean the server is unavailable.
+      // Use a real authenticated API call to verify the connection instead.
+      await this.requestCasaOS<any>('/v1/sys/utilization');
+      return { ok: true, latencyMs: Date.now() - startTime };
+    }
 
     if (!res.ok) {
       throw new Error(`Ping failed with HTTP ${res.status}: ${res.statusText}`);
@@ -261,7 +270,7 @@ export class CasaOSProvider extends BaseInfrastructureProvider {
       const verSuffix = this.cachedVersion ? ` (CasaOS ${this.cachedVersion})` : '';
       return {
         success: true,
-        message: `CasaOS REST API connected successfully${verSuffix}. Verified authentication, /ping, and /v1/sys/utilization.`,
+        message: `CasaOS-compatible REST API connected successfully${verSuffix}. Verified authentication and system utilization.`,
         latencyMs: totalTimeMs
       };
     } catch (err: any) {
@@ -484,29 +493,54 @@ export class CasaOSProvider extends BaseInfrastructureProvider {
   }
 
   /**
-   * Discovers installed compose applications from CasaOS /v2/app_management/compose
+   * Discovers installed compose applications from CasaOS /v2/app_management/compose.
+   * CasaOS-compatible systems have returned the same inventory as either an ID-keyed
+   * object or a wrapped list, so normalize both forms before building the UI model.
    */
   async getInstalledApps(): Promise<CasaOSApp[]> {
     const rawRes = await this.requestCasaOS<any>('/v2/app_management/compose');
-    const appsData = rawRes?.data;
-    if (!appsData || typeof appsData !== 'object') {
-      return [];
-    }
+    const payload = rawRes?.data ?? rawRes;
+    const getAppEntries = (value: any): Array<[string, any]> => {
+      if (Array.isArray(value)) {
+        return value.flatMap((item, index) => {
+          if (!item || typeof item !== 'object') return [];
+          const id = item.id ?? item.app_id ?? item.appId ?? item.name ?? item.compose_id ?? index;
+          return [[String(id), item] as [string, any]];
+        });
+      }
+      if (!value || typeof value !== 'object') return [];
+
+      // Some compatible API versions wrap the installed inventory in a named array/map.
+      for (const key of ['apps', 'compose', 'items', 'list', 'data']) {
+        const nested = value[key];
+        if (Array.isArray(nested)) return getAppEntries(nested);
+        if (nested && typeof nested === 'object' && Object.keys(nested).length > 0) {
+          const nestedEntries = Object.entries<any>(nested);
+          if (nestedEntries.some(([, item]) => item && typeof item === 'object')) return nestedEntries;
+        }
+      }
+
+      return Object.entries<any>(value).filter(([, item]) => item && typeof item === 'object');
+    };
+    const appEntries = getAppEntries(payload);
+    if (appEntries.length === 0) return [];
 
     const discoveredApps: CasaOSApp[] = [];
     const connectionId = this.config.id || 'casaos';
     const host = (this.config.host || '').trim().replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
 
-    for (const [appId, item] of Object.entries<any>(appsData)) {
+    for (const [appId, item] of appEntries) {
       if (!item || typeof item !== 'object') continue;
 
       const storeInfo = item.store_info || {};
-      const compose = item.compose || {};
+      const compose = item.compose || item.compose_config || item.config || {};
       const services = compose.services || {};
-      const serviceEntries = Object.entries<any>(services);
+      const serviceEntries = Array.isArray(services)
+        ? services.map((service: any, index: number) => [String(service?.name || index), service] as [string, any])
+        : Object.entries<any>(services);
 
       // Extract title
-      let title = appId;
+      let title = String(item.title || item.display_name || item.displayName || item.name || appId);
       if (typeof storeInfo.title === 'string' && storeInfo.title.trim()) {
         title = storeInfo.title.trim();
       } else if (storeInfo.title && typeof storeInfo.title === 'object') {
@@ -514,7 +548,7 @@ export class CasaOSProvider extends BaseInfrastructureProvider {
       }
 
       // Extract description
-      let description = '';
+      let description = String(item.description || '');
       if (typeof storeInfo.description === 'string') {
         description = storeInfo.description;
       } else if (storeInfo.description && typeof storeInfo.description === 'object') {
@@ -522,26 +556,36 @@ export class CasaOSProvider extends BaseInfrastructureProvider {
       }
 
       // Extract icon
-      const icon = (typeof storeInfo.icon === 'string' && storeInfo.icon.trim()) ? storeInfo.icon.trim() : 'server';
+      const icon = (typeof storeInfo.icon === 'string' && storeInfo.icon.trim())
+        ? storeInfo.icon.trim()
+        : (typeof item.icon === 'string' && item.icon.trim() ? item.icon.trim() : 'server');
 
       // Extract category
-      const category = (typeof storeInfo.category === 'string' && storeInfo.category.trim()) ? storeInfo.category.trim() : 'General';
+      const category = (typeof storeInfo.category === 'string' && storeInfo.category.trim())
+        ? storeInfo.category.trim()
+        : (typeof item.category === 'string' && item.category.trim() ? item.category.trim() : 'General');
 
       // Status mapping: running | stopped | restarting | error
       let status: 'running' | 'stopped' | 'restarting' | 'error' = 'stopped';
-      const rawStatus = (item.status || '').toLowerCase().trim();
-      if (rawStatus === 'running' || rawStatus === 'healthy') {
+      const rawStatusValue = item.status ?? item.state ?? item.power_state ?? item.powerState;
+      const rawStatus = typeof rawStatusValue === 'string'
+        ? rawStatusValue.toLowerCase().trim()
+        : String(rawStatusValue?.status || rawStatusValue?.state || '').toLowerCase().trim();
+      const serviceStatuses = Array.isArray(item.containers)
+        ? item.containers.map((container: any) => String(container?.status || container?.state || '').toLowerCase())
+        : [];
+      if (rawStatus === 'running' || rawStatus === 'healthy' || rawStatus === 'up' || serviceStatuses.some(value => value === 'running' || value === 'up')) {
         status = 'running';
-      } else if (rawStatus === 'restarting') {
+      } else if (rawStatus === 'restarting' || serviceStatuses.some(value => value === 'restarting')) {
         status = 'restarting';
-      } else if (rawStatus === 'error' || rawStatus === 'unhealthy' || rawStatus === 'dead') {
+      } else if (rawStatus === 'error' || rawStatus === 'unhealthy' || rawStatus === 'dead' || rawStatus === 'exited (1)') {
         status = 'error';
       } else {
         status = 'stopped';
       }
 
       // Primary service details
-      let image = 'custom:latest';
+      let image = String(item.image || item.image_name || item.imageName || 'custom:latest');
       let containerName = appId;
       const ports: Array<{ host: number; container: number; protocol: 'tcp' | 'udp' }> = [];
       const volumes: Array<{ hostPath: string; containerPath: string; mode: string }> = [];
@@ -640,13 +684,14 @@ export class CasaOSProvider extends BaseInfrastructureProvider {
       }
 
       // Unique synthetic container ID for NOC models
-      const id = `casaos-app-${connectionId}-${appId}`;
+      const normalizedAppId = String(item.compose_id || item.composeId || item.app_id || item.appId || appId);
+      const id = `casaos-app-${connectionId}-${normalizedAppId}`;
 
       discoveredApps.push({
         id,
         connectionId,
-        containerId: appId, // Use compose app ID as container external identifier
-        name: appId,
+        containerId: normalizedAppId, // Lifecycle actions manage this app's compose stack and its containers
+        name: normalizedAppId,
         title,
         icon,
         iconUrl: icon,

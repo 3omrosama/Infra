@@ -20,6 +20,7 @@ import {
   Radio
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useAppearance } from '../../context/AppearanceContext';
 
 export type NavItemKey = 
   | 'dashboard'
@@ -61,14 +62,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const selectedTab = currentTab || activeTab || 'dashboard';
   const totalAlerts = alertCount || activeAlertsCount || 0;
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
+  const { t, isArabic } = useAppearance();
+  const translateTab = (key: NavItemKey, label: string) => {
+    const labels: Partial<Record<NavItemKey, [string, string]>> = {
+      dashboard: ['Dashboard', 'لوحة المعلومات'], infrastructure: ['Infrastructure', 'البنية التحتية'], esxi: ['ESXi Hosts', 'مضيفات ESXi'],
+      vms: ['Virtual Machines', 'الأجهزة الافتراضية'], casaos: ['CasaOS / ZimaOS', 'CasaOS / ZimaOS'], docker: ['Docker Apps', 'تطبيقات Docker'],
+      servers: ['Physical Servers', 'الخوادم الفعلية'], storage: ['Storage & SAN', 'التخزين وSAN'], network: ['Networks & VLAN', 'الشبكات وVLAN'],
+      monitoring: ['Live Telemetry', 'المراقبة المباشرة'], alerts: ['Alerts', 'التنبيهات'], logs: ['System Logs', 'سجلات النظام'],
+      tasks: ['Audit Trail', 'سجل التدقيق'], users: ['Access & RBAC', 'المستخدمون والصلاحيات'], settings: ['Settings', 'الإعدادات']
+    };
+    const pair = labels[key];
+    return pair ? t(pair[0], pair[1]) : label;
+  };
 
   const navItems: { key: NavItemKey; label: string; icon: any; badge?: number; adminOnly?: boolean }[] = [
     { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { key: 'infrastructure', label: 'Infrastructure', icon: Layers },
     { key: 'esxi', label: 'ESXi Hosts', icon: Server },
     { key: 'vms', label: 'Virtual Machines', icon: Cpu },
-    { key: 'casaos', label: 'CasaOS', icon: Home },
+    { key: 'casaos', label: 'CasaOS / ZimaOS', icon: Home },
     { key: 'docker', label: 'Docker Apps', icon: Boxes },
     { key: 'servers', label: 'Physical Servers', icon: Server },
     { key: 'storage', label: 'Storage & SAN', icon: HardDrive },
@@ -126,7 +139,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Navigation List */}
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1 scrollbar-thin scrollbar-thumb-slate-800">
         {navItems.map(item => {
-          if (item.adminOnly && user?.role !== 'ADMIN') return null;
+          if (!hasPermission(`${item.key === 'tasks' ? 'logs' : item.key}.view`)) return null;
 
           const isActive = selectedTab === item.key;
           const Icon = item.icon;
@@ -144,7 +157,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               title={isCollapsed ? item.label : undefined}
             >
               <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-cyan-400' : 'text-slate-400'}`} />
-              {!isCollapsed && <span className="truncate flex-1 text-left">{item.label}</span>}
+              {!isCollapsed && <span className={`truncate flex-1 ${isArabic ? 'text-right' : 'text-left'}`}>{translateTab(item.key, item.label)}</span>}
               {!isCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
                 <span className="px-2 py-0.5 text-xs font-bold bg-rose-500 text-white rounded-full animate-pulse">
                   {item.badge}

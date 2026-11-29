@@ -32,6 +32,7 @@ export function sanitizeUser(user: StoredUser): User {
     username: user.username,
     email: user.email,
     role: user.role,
+    permissions: user.permissions || [],
     isActive: user.isActive,
     lastLoginAt: user.lastLoginAt,
     createdAt: user.createdAt
@@ -60,6 +61,23 @@ export function authenticateToken(req: AuthenticatedRequest, res: Response, next
     }
 
     req.user = sanitizeUser(user);
+    const pathParts = req.originalUrl.split('?')[0].split('/').filter(Boolean);
+    const section = pathParts[0] === 'api' ? pathParts[1] : pathParts[0];
+    const sectionKeys: Record<string, string> = {
+      dashboard: 'dashboard', infrastructure: 'infrastructure', esxi: 'esxi', casaos: 'casaos',
+      docker: 'docker', monitoring: 'monitoring', alerts: 'alerts', notifications: 'alerts',
+      logs: 'logs', users: 'users', settings: 'settings'
+    };
+    const sectionKey = sectionKeys[section];
+    if (sectionKey && section !== 'auth' && req.user.role !== 'SUPERADMIN' && req.user.role !== 'ADMIN' && !(req.user.permissions || []).includes('*')) {
+      let action = req.method === 'GET' || req.method === 'HEAD' ? 'view' : 'manage';
+      if (sectionKey === 'alerts' && req.originalUrl.includes('/rules')) action = 'configure';
+      const required = `${sectionKey}.${action}`;
+      if (!(req.user.permissions || []).includes('*') && !(req.user.permissions || []).includes(required)) {
+        res.status(403).json({ error: `Missing permission: ${required}`, requiredPermission: required });
+        return;
+      }
+    }
     next();
   });
 }
@@ -71,8 +89,17 @@ export function requireRole(...allowedRoles: UserRole[]) {
       return;
     }
 
-    // Admin has superuser privileges across all routes
-    if (req.user.role === 'ADMIN' || allowedRoles.includes(req.user.role)) {
+    // Full administrator roles and wildcard grants cover every action.
+    if (req.user.role === 'SUPERADMIN' || req.user.role === 'ADMIN' || (req.user.permissions || []).includes('*')) {
+      next();
+      return;
+    }
+
+    const pathParts = req.originalUrl.split('?')[0].split('/').filter(Boolean);
+    const area = pathParts[0] === 'api' ? pathParts[1] : pathParts[0];
+    const permissionArea = area === 'notifications' ? 'alerts' : area;
+    const needed = permissionArea === 'alerts' && req.originalUrl.includes('/rules') ? 'alerts.configure' : `${permissionArea}.manage`;
+    if ((req.user.permissions || []).includes('*') || (req.user.permissions || []).includes(needed)) {
       next();
       return;
     }

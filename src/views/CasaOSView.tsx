@@ -16,14 +16,16 @@ import {
   Cpu,
   Layers
 } from 'lucide-react';
-import { CasaOSServer, CasaOSApp } from '../types/index';
+import { CasaOSServer, CasaOSApp, InfrastructureConnection } from '../types/index';
 import { formatBytes, formatUptime } from '../lib/utils';
 import { ConfirmDialog } from '../components/layout/ConfirmDialog';
+import { HostMonitorModal } from '../components/modals/HostMonitorModal';
 import { api } from '../lib/api';
 import { useNotifications } from '../context/NotificationContext';
 
 interface CasaOSViewProps {
   servers: CasaOSServer[];
+  connections: InfrastructureConnection[];
   apps: CasaOSApp[];
   onRefresh: () => void;
   canManage: boolean;
@@ -31,6 +33,7 @@ interface CasaOSViewProps {
 
 export const CasaOSView: React.FC<CasaOSViewProps> = ({
   servers = [],
+  connections = [],
   apps = [],
   onRefresh,
   canManage
@@ -46,13 +49,15 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
     setLocalApps(apps || []);
   }, [apps]);
 
-  // Independent collapsed state per server ID (default all expanded: false)
+  // Each server starts collapsed; newly discovered servers also default to collapsed.
   const [collapsedServerIds, setCollapsedServerIds] = useState<Record<string, boolean>>({});
+  const [monitorServerId, setMonitorServerId] = useState<string | null>(null);
+  const [portsPopoverServerId, setPortsPopoverServerId] = useState<string | null>(null);
 
   const toggleServerCollapse = (serverId: string) => {
     setCollapsedServerIds(prev => ({
       ...prev,
-      [serverId]: !prev[serverId]
+      [serverId]: prev[serverId] === undefined ? false : !prev[serverId]
     }));
   };
 
@@ -171,7 +176,7 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
       ) : (
         <div className="space-y-6">
           {safeServers.map(server => {
-            const isCollapsed = Boolean(collapsedServerIds[server.id]);
+            const isCollapsed = collapsedServerIds[server.id] ?? true;
             const serverApps = appsByConnection[server.connectionId] || [];
             
             // Filter this server's apps by search
@@ -186,12 +191,32 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
             });
 
             const runningAppsCount = serverApps.filter(a => a.status === 'running').length;
+            const connectionStatus = connections.find(connection => connection.id === server.connectionId)?.status || 'OFFLINE';
+            const serverConnection = connections.find(connection => connection.id === server.connectionId);
+            const appPortEntries: Array<{ port: number; appTitle: string }> = serverApps.flatMap(app => {
+              const ports = Array.from(new Set<number>([
+                ...(app.ports || []).map(port => Number(port.host)),
+                ...(app.port ? [Number(app.port)] : [])
+              ].filter(port => Number.isInteger(port) && port > 0)));
+              return ports.map(port => ({ port, appTitle: app.title }));
+            }).sort((a, b) => a.port - b.port || a.appTitle.localeCompare(b.appTitle));
+            const usedPorts: number[] = Array.from(new Set<number>(appPortEntries.map(entry => entry.port))).sort((a, b) => a - b);
+            const portsSummary = usedPorts.length > 3
+              ? `${usedPorts.slice(0, 3).join(', ')} +${usedPorts.length - 3}`
+              : usedPorts.join(', ');
+            const portsLabel = portsSummary || (serverConnection?.port ? String(serverConnection.port) : '—');
+            const connectionPort = serverConnection?.port || (serverConnection?.useHttps ? 443 : 80);
+            const hostAddress = server.ipAddress || serverConnection?.host || '';
+            const normalizedHost = hostAddress.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '').replace(/\/+$/, '');
+            const hostUiUrl = hostAddress
+              ? `${serverConnection?.useHttps ? 'https' : 'http'}://${normalizedHost}:${connectionPort}`
+              : '';
 
             return (
               <div 
                 key={server.id} 
                 id={`casaos-server-group-${server.id}`}
-                className="rounded-2xl bg-slate-900/60 border border-slate-800/80 overflow-hidden shadow-lg transition-all"
+                className={`relative rounded-2xl bg-slate-900/60 border border-slate-800/80 overflow-visible shadow-lg transition-all ${portsPopoverServerId === server.id ? 'z-30' : ''}`}
               >
                 {/* Server Section Header & Accordion Bar */}
                 <div 
@@ -206,11 +231,13 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
                       <div className="flex items-center gap-2 flex-wrap">
                         <h3 className="text-base font-bold text-white tracking-tight">{server.hostname}</h3>
                         <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold ${
-                          server.status === 'ONLINE'
+                          connectionStatus === 'ONLINE'
                             ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                            : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                            : connectionStatus === 'DEGRADED'
+                              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                              : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                         }`}>
-                          {server.status || 'ONLINE'}
+                          {connectionStatus}
                         </span>
                         {server.version && (
                           <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/50 text-[10px] font-mono">
@@ -244,8 +271,62 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
                         <span className="text-[10px] text-slate-500 uppercase block">Apps</span>
                         <span className="font-bold text-white">{runningAppsCount}/{serverApps.length}</span>
                       </div>
+                      <div className="relative">
+                        <button
+                          onClick={event => { event.stopPropagation(); setPortsPopoverServerId(current => current === server.id ? null : server.id); }}
+                          className="max-w-[145px] rounded-lg border border-slate-800 bg-slate-950/70 px-2.5 py-1 text-center font-mono transition-colors hover:border-amber-500/40"
+                          title="Click to list every published port"
+                          aria-expanded={portsPopoverServerId === server.id}
+                        >
+                          <span className="block text-[10px] uppercase text-slate-500">Ports</span>
+                          <span className="block truncate font-bold text-amber-300">{portsLabel}</span>
+                        </button>
+                        {portsPopoverServerId === server.id && (
+                          <div
+                            className="absolute right-0 top-full z-50 mt-2 w-64 max-h-52 overflow-y-auto rounded-xl border border-slate-700 bg-slate-950 p-2 shadow-2xl"
+                            onClick={event => event.stopPropagation()}
+                          >
+                            <div className="sticky top-0 mb-1 flex items-center justify-between border-b border-slate-800 bg-slate-950 px-1 pb-2">
+                              <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Published ports</span>
+                              <button onClick={() => setPortsPopoverServerId(null)} className="text-[10px] text-cyan-300 hover:text-white">Close</button>
+                            </div>
+                            {appPortEntries.length > 0 ? appPortEntries.map((entry, index) => (
+                              <div key={`${entry.port}-${entry.appTitle}-${index}`} className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs hover:bg-slate-900">
+                                <span className="font-mono font-bold text-amber-300">:{entry.port}</span>
+                                <span className="min-w-0 truncate text-right text-slate-300" title={entry.appTitle}>{entry.appTitle}</span>
+                              </div>
+                            )) : (
+                              <div className="space-y-1 px-2 py-2 text-xs">
+                                <p className="text-slate-300">No published app ports found.</p>
+                                <p className="font-mono text-slate-500">Connection port: {connectionPort}</p>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
+                    <button
+                      onClick={event => { event.stopPropagation(); setMonitorServerId(server.id); }}
+                      className="flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-2 text-[11px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20"
+                      title={`Open monitor mode for ${server.hostname}`}
+                    >
+                      <Activity className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline">Monitor Mode</span>
+                    </button>
+                    {hostUiUrl && (
+                      <a
+                        href={hostUiUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={event => event.stopPropagation()}
+                        className="flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-2 text-[11px] font-semibold text-slate-200 transition-colors hover:border-cyan-500/40 hover:bg-slate-700"
+                        title={`Open ${server.hostname} web interface at ${hostUiUrl}`}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Open Host</span>
+                      </a>
+                    )}
                     <div 
                       aria-label={isCollapsed ? 'Expand server group' : 'Collapse server group'}
                       className={`p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 ml-1 transition-transform duration-200 ease-out motion-reduce:transition-none ${
@@ -426,7 +507,7 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
                                                 id={`btn-restart-app-${app.id}`}
                                                 onClick={() => handleTriggerAppAction(app, 'restart')}
                                                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-slate-300 hover:text-amber-300 transition-colors"
-                                                title="Restart Container"
+                                                title="Restart App and Its Containers"
                                               >
                                                 <RotateCw className="w-3.5 h-3.5" />
                                               </button>
@@ -434,7 +515,7 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
                                                 id={`btn-stop-app-${app.id}`}
                                                 onClick={() => handleTriggerAppAction(app, 'stop')}
                                                 className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-300 hover:text-rose-400 transition-colors"
-                                                title="Stop Container"
+                                                title="Stop App and Its Containers"
                                               >
                                                 <Power className="w-3.5 h-3.5" />
                                               </button>
@@ -444,7 +525,7 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
                                               id={`btn-start-app-${app.id}`}
                                               onClick={() => handleTriggerAppAction(app, 'start')}
                                               className="p-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/20 transition-colors"
-                                              title="Start Container"
+                                              title="Start App and Its Containers"
                                             >
                                               <Power className="w-3.5 h-3.5" />
                                             </button>
@@ -473,13 +554,38 @@ export const CasaOSView: React.FC<CasaOSViewProps> = ({
         <ConfirmDialog
           isOpen={Boolean(pendingAppAction)}
           title={`Execute '${pendingAppAction.action.toUpperCase()}' on ${pendingAppAction.app.title}`}
-          message={`Are you sure you want to execute '${pendingAppAction.action}' on CasaOS application '${pendingAppAction.app.title}'?`}
+          message={`Are you sure you want to ${pendingAppAction.action} '${pendingAppAction.app.title}' and its managed containers?`}
           confirmLabel={`Execute ${pendingAppAction.action}`}
           isDestructive={pendingAppAction.action === 'stop'}
           onConfirm={handleExecuteConfirmedAppAction}
           onCancel={() => setPendingAppAction(null)}
         />
       )}
+      {monitorServerId && (() => {
+        const server = safeServers.find(item => item.id === monitorServerId);
+        if (!server) return null;
+        const serverConnection = connections.find(connection => connection.id === server.connectionId);
+        return (
+          <HostMonitorModal
+            connectionId={server.connectionId}
+            name={server.hostname}
+            host={server.ipAddress || server.hostname}
+            provider={serverConnection?.type === 'CASAOS' ? 'CasaOS / ZimaOS' : serverConnection?.type || 'CasaOS'}
+            status={serverConnection?.status || 'OFFLINE'}
+            specs={[
+              { label: 'Version', value: server.version || 'Unknown' },
+              { label: 'CPU cores', value: server.cpuCores ? String(server.cpuCores) : '—' },
+              { label: 'RAM total', value: server.memoryBytesTotal ? formatBytes(server.memoryBytesTotal) : '—' },
+              { label: 'Storage total', value: server.storageBytesTotal ? formatBytes(server.storageBytesTotal) : '—' },
+              { label: 'Disks', value: String(server.diskCount ?? 0) },
+              { label: 'Apps running', value: `${server.runningAppsCount}/${server.totalAppsCount}` },
+              { label: 'Uptime', value: formatUptime(server.uptimeSeconds) },
+              { label: 'Poll interval', value: `${serverConnection?.pollIntervalSec || 30}s` }
+            ]}
+            onClose={() => setMonitorServerId(null)}
+          />
+        );
+      })()}
     </div>
   );
 };

@@ -67,7 +67,7 @@ const tabToPath = (tab: NavTab): string => {
 };
 
 const AppContent: React.FC = () => {
-  const { user, isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const { user, isAuthenticated, isLoading: isAuthLoading, hasPermission } = useAuth();
   const { isConnected: isSocketConnected, lastMetric, alerts: socketAlerts } = useSocket();
   const { showToast } = useNotifications();
 
@@ -81,6 +81,11 @@ const AppContent: React.FC = () => {
       window.history.pushState(null, '', targetPath);
     }
   }, []);
+
+  useEffect(() => {
+    const permissionArea = activeTab === 'tasks' ? 'logs' : activeTab;
+    if (isAuthenticated && !hasPermission(`${permissionArea}.view`)) setActiveTab('dashboard');
+  }, [activeTab, hasPermission, isAuthenticated, setActiveTab]);
 
   // Listen to browser Back/Forward (popstate)
   useEffect(() => {
@@ -161,7 +166,7 @@ const AppContent: React.FC = () => {
       setSummary(prev => {
         if (!prev || (!prev.hasLiveInfrastructure && !prev.isDemoMode)) return prev;
         const currentHist = prev.historicalMetrics || [];
-        const newHistorical = [...(currentHist.length > 0 ? currentHist.slice(1) : []), lastMetric];
+        const newHistorical = [...currentHist, lastMetric].slice(-30);
         return {
           ...prev,
           metrics: {
@@ -205,20 +210,6 @@ const AppContent: React.FC = () => {
       loadAllData();
     }
   }, [socketAlerts, showToast, loadAllData]);
-
-  const handleToggleDemoMode = async () => {
-    try {
-      const res = await api.toggleDemoMode();
-      showToast(
-        res.demoMode ? 'Demo Mode Enabled' : 'Live Hardware Mode',
-        res.demoMode ? 'Synthetic infrastructure topology and telemetry active' : 'Live hardware mode active. Connect physical/virtual nodes.',
-        'INFO'
-      );
-      await loadAllData();
-    } catch (err: any) {
-      showToast('Mode Switch Error', err?.message || 'Failed to toggle mode', 'ERROR');
-    }
-  };
 
   // Keyboard shortcut listener (Cmd+K / Ctrl+K)
   useEffect(() => {
@@ -269,8 +260,6 @@ const AppContent: React.FC = () => {
           onOpenSearch={() => setIsCommandMenuOpen(true)}
           onOpenAddConnection={() => setIsAddConnectionOpen(true)}
           onRefreshData={loadAllData}
-          isDemoMode={Boolean(summary?.isDemoMode)}
-          onToggleDemoMode={handleToggleDemoMode}
         />
 
         {/* Viewport Router */}
@@ -321,15 +310,17 @@ const AppContent: React.FC = () => {
             {activeTab === 'casaos' && (
               <CasaOSView
                 servers={casaosServers}
+                connections={connections}
                 apps={casaosApps}
                 onRefresh={loadAllData}
-                canManage={canManage}
+                canManage={hasPermission('casaos.manage')}
               />
             )}
 
             {activeTab === 'docker' && (
               <DockerView
                 containers={dockerContainers}
+                connections={connections}
                 onRefresh={loadAllData}
                 canManage={canManage}
               />

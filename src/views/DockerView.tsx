@@ -11,22 +11,26 @@ import {
   AlertCircle,
   Clock,
   Terminal,
-  Server
+  Server,
+  Activity
 } from 'lucide-react';
-import { DockerContainer } from '../types/index';
+import { DockerContainer, InfrastructureConnection } from '../types/index';
 import { formatBytes, formatRelativeTime } from '../lib/utils';
 import { ConfirmDialog } from '../components/layout/ConfirmDialog';
+import { HostMonitorModal } from '../components/modals/HostMonitorModal';
 import { api } from '../lib/api';
 import { useNotifications } from '../context/NotificationContext';
 
 interface DockerViewProps {
   containers: DockerContainer[];
+  connections: InfrastructureConnection[];
   onRefresh: () => void;
   canManage: boolean;
 }
 
 export const DockerView: React.FC<DockerViewProps> = ({
   containers = [],
+  connections = [],
   onRefresh,
   canManage
 }) => {
@@ -34,6 +38,7 @@ export const DockerView: React.FC<DockerViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'RUNNING' | 'EXITED'>('ALL');
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [monitorConnectionId, setMonitorConnectionId] = useState<string | null>(null);
   
   const [pendingContainerAction, setPendingContainerAction] = useState<{
     container: DockerContainer;
@@ -41,6 +46,8 @@ export const DockerView: React.FC<DockerViewProps> = ({
   } | null>(null);
 
   const safeContainers = containers || [];
+  const dockerConnections = connections.filter(connection => connection.type === 'DOCKER');
+  const monitoredConnection = dockerConnections.find(connection => connection.id === monitorConnectionId);
   const filteredContainers = safeContainers.filter(c => {
     const matchesSearch = 
       c.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -111,6 +118,40 @@ export const DockerView: React.FC<DockerViewProps> = ({
           <span>{isRefreshing ? 'Refreshing...' : 'Refresh Containers'}</span>
         </button>
       </div>
+
+      {/* Filter and Search Bar */}
+      {dockerConnections.length > 0 && (
+        <section className="space-y-3">
+          <div>
+            <h3 className="text-sm font-bold text-white">Docker Daemons</h3>
+            <p className="text-[11px] text-slate-500">Open an independent monitor for each connected Docker host.</p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {dockerConnections.map(connection => {
+              const hostContainers = safeContainers.filter(container => container.connectionId === connection.id);
+              const runningCount = hostContainers.filter(container => container.state === 'running').length;
+              return (
+                <div key={connection.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="rounded-lg border border-blue-500/20 bg-blue-500/10 p-2 text-blue-300"><Server className="h-4 w-4" /></div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-bold text-white">{connection.name}</p>
+                      <p className="truncate font-mono text-[10px] text-slate-400">{connection.host}:{connection.port} · {runningCount}/{hostContainers.length} running</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setMonitorConnectionId(connection.id)}
+                    className="flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-2 text-[11px] font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/20"
+                    title={`Open monitor mode for ${connection.name}`}
+                  >
+                    <Activity className="h-3.5 w-3.5" /><span>Monitor Mode</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 bg-slate-900/60 p-3 rounded-2xl border border-slate-800/80">
@@ -270,6 +311,24 @@ export const DockerView: React.FC<DockerViewProps> = ({
           isDestructive={pendingContainerAction.action === 'stop'}
           onConfirm={handleExecuteConfirmedAction}
           onCancel={() => setPendingContainerAction(null)}
+        />
+      )}
+      {monitoredConnection && (
+        <HostMonitorModal
+          connectionId={monitoredConnection.id}
+          name={monitoredConnection.name}
+          host={`${monitoredConnection.host}:${monitoredConnection.port}`}
+          provider="Docker"
+          status={monitoredConnection.status}
+          specs={[
+            { label: 'Protocol', value: monitoredConnection.useHttps ? 'HTTPS' : 'HTTP' },
+            { label: 'Containers', value: String(safeContainers.filter(container => container.connectionId === monitoredConnection.id).length) },
+            { label: 'Running', value: String(safeContainers.filter(container => container.connectionId === monitoredConnection.id && container.state === 'running').length) },
+            { label: 'Stopped', value: String(safeContainers.filter(container => container.connectionId === monitoredConnection.id && container.state !== 'running').length) },
+            { label: 'Poll interval', value: `${monitoredConnection.pollIntervalSec || 30}s` },
+            { label: 'Last seen', value: monitoredConnection.lastSeen ? formatRelativeTime(monitoredConnection.lastSeen) : 'No recent poll' }
+          ]}
+          onClose={() => setMonitorConnectionId(null)}
         />
       )}
     </div>

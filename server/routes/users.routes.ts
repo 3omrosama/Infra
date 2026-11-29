@@ -7,17 +7,21 @@ import { logAuditAction } from '../monitoring/audit.js';
 const router = Router();
 
 // List all users (Admin only)
-router.get('/', authenticateToken, requireRole('ADMIN'), (req: AuthenticatedRequest, res: Response) => {
+router.get('/', authenticateToken, (req: AuthenticatedRequest, res: Response) => {
   const users = Array.from(store.users.values()).map(sanitizeUser);
   res.json(users);
 });
 
 // Create new user (Admin only)
 router.post('/', authenticateToken, requireRole('ADMIN'), async (req: AuthenticatedRequest, res: Response) => {
-  const { username, email, password, role } = req.body;
+  const { username, email, password, role, permissions } = req.body;
 
   if (!username || !email || !password || !role) {
     res.status(400).json({ error: 'Username, email, password, and role are required' });
+    return;
+  }
+  if (role === 'SUPERADMIN' && req.user?.role !== 'SUPERADMIN') {
+    res.status(403).json({ error: 'Only a superadmin can create another superadmin.' });
     return;
   }
 
@@ -38,6 +42,7 @@ router.post('/', authenticateToken, requireRole('ADMIN'), async (req: Authentica
     email,
     passwordHash,
     role,
+    permissions: Array.isArray(permissions) ? permissions : [],
     isActive: true,
     createdAt: new Date().toISOString()
   };
@@ -67,10 +72,19 @@ router.put('/:id', authenticateToken, requireRole('ADMIN'), async (req: Authenti
     res.status(404).json({ error: 'User not found' });
     return;
   }
+  if (user.role === 'SUPERADMIN' && req.user?.role !== 'SUPERADMIN') {
+    res.status(403).json({ error: 'Only a superadmin can modify a superadmin account.' });
+    return;
+  }
 
-  const { email, role, isActive, password } = req.body;
+  const { email, role, isActive, password, permissions } = req.body;
+  if (role === 'SUPERADMIN' && req.user?.role !== 'SUPERADMIN') {
+    res.status(403).json({ error: 'Only a superadmin can assign the superadmin role.' });
+    return;
+  }
   if (email) user.email = email;
   if (role) user.role = role;
+  if (Array.isArray(permissions) && user.role !== 'SUPERADMIN') user.permissions = permissions;
   if (isActive !== undefined) user.isActive = isActive;
   if (password) {
     user.passwordHash = await hashPassword(password);
@@ -104,6 +118,11 @@ router.delete('/:id', authenticateToken, requireRole('ADMIN'), async (req: Authe
   const user = store.users.get(id);
   if (!user) {
     res.status(404).json({ error: 'User not found' });
+    return;
+  }
+
+  if (user.role === 'SUPERADMIN' && req.user?.role !== 'SUPERADMIN') {
+    res.status(403).json({ error: 'Only a superadmin can delete a superadmin account.' });
     return;
   }
 
